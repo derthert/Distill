@@ -15,7 +15,9 @@ internal static partial class PdfReader
     {
         using var pdf = PdfDocument.Open(stream);
         var images = new ImageStore(options.ExtractImages);
-        var pages = pdf.GetPages().Select(p => ReadPage(p, options, images)).ToList();
+        var labels = new HashSet<string>();
+        var pages = pdf.GetPages().Select(p => ReadPage(p, options, images, labels)).ToList();
+        JoinContinuedNotes(pages);
 
         if (options.RemoveHeadersAndFooters) RemoveRunningText(pages);
 
@@ -24,11 +26,13 @@ internal static partial class PdfReader
         return new DistilledDocument(SourceFormat.Pdf, Emit(items, style), pdf.NumberOfPages, images.Images);
     }
 
-    private static PageText ReadPage(Page page, DistillOptions options, ImageStore images)
+    private static PageText ReadPage(Page page, DistillOptions options, ImageStore images, HashSet<string> labels)
     {
         var words = page.GetWords(NearestNeighbourWordExtractor.Instance)
             .Where(w => !string.IsNullOrWhiteSpace(w.Text))
             .ToList();
+        var notes = Footnotes.Extract(words, page.Number, labels);
+        words = notes.Words;
         var lines = Line.Group(words).Select(AttachBullet).ToList();
         var ruled = RuledTables.Find(page.Paths, lines);
 
@@ -46,7 +50,20 @@ internal static partial class PdfReader
                     pictures.Add(new Placed(new Image("", name) { Page = page.Number }, image.BoundingBox.Top));
             }
         }
-        return new PageText(page.Number, page.Height, lines, ruled, pictures, recognized);
+        return new PageText(page.Number, page.Height, lines, ruled, pictures, recognized, notes.Notes, notes.Continued);
+    }
+
+    /// <summary>A footnote too long for its page carries on, without a number, at the foot of the next one.</summary>
+    private static void JoinContinuedNotes(List<PageText> pages)
+    {
+        for (int i = 1; i < pages.Count; i++)
+        {
+            if (pages[i].ContinuedNote is not { } rest) continue;
+            var owner = pages.Take(i).LastOrDefault(p => p.Notes.Count > 0);
+            if (owner == null) continue;
+            var last = owner.Notes[^1];
+            owner.Notes[^1] = last with { Text = Inline.Normalize(JoinText(last.Text, rest)) };
+        }
     }
 
     private static IEnumerable<IPdfImage> Pictures(Page page)
@@ -75,11 +92,15 @@ internal static partial class PdfReader
     {
         if (line.Words.Count < 2 || !ListMarker().IsMatch(line.Words[0].Text)) return line;
         if (line.Words[1].BoundingBox.Left - line.Words[0].BoundingBox.Right < line.Size * 0.8) return line;
-        var merged = new Word(line.Words[0].Letters.Concat(line.Words[1].Letters).ToList());
+        // Keep a space between the marker and its text, or "1." and "Product" read as "1.Product"
+        var last = line.Words[0].Letters[^1];
+        var space = new Letter(" ", last.BoundingBox, last.GlyphRectangleLoose, last.EndBaseLine, line.Words[1].Letters[0].StartBaseLine,
+            last.Width, last.FontSize, last.FontDetails, last.RenderingMode, last.StrokeColor, last.FillColor, last.PointSize, last.TextSequence);
+        var merged = new Word(line.Words[0].Letters.Append(space).Concat(line.Words[1].Letters).ToList());
         return Line.From(line.Words.Skip(2).Prepend(merged));
     }
 
-    [GeneratedRegex(@"^([•◦▪▫●○■□‣⁃·]|\d{1,3}[.)]|[a-z][.)])$")]
+    [GeneratedRegex(@"^([•◦▪▫●○■□‣⁃·]|\d{1,3}[.)]|\p{Ll}[.)])$")]
     private static partial Regex ListMarker();
 
     /// <summary>Drops lines in the top and bottom margins that repeat across pages, and bare page numbers.</summary>
@@ -115,9 +136,10 @@ internal static partial class PdfReader
         var result = new List<object>();
         if (words.Count > 0)
         {
+            double left = words.Min(w => w.BoundingBox.Left), right = words.Max(w => w.BoundingBox.Right);
             var blocks = DocstrumBoundingBoxes.Instance.GetBlocks(words);
             foreach (var block in UnsupervisedReadingOrderDetector.Instance.Get(blocks))
-                result.AddRange(TextGroup.Split(block.TextLines.Select(l => Line.From(l.Words)).ToList(), page.Number));
+                result.AddRange(TextGroup.Split(block.TextLines.Select(l => Line.From(l.Words)).ToList(), page.Number, left, right));
         }
 
         // Tables and pictures go before the first item that sits below their top edge
@@ -127,6 +149,9 @@ internal static partial class PdfReader
             int index = result.FindIndex(o => Top(o) < item.Top);
             result.Insert(index < 0 ? result.Count : index, item);
         }
+
+        // Footnotes close their page, so a chunk keeps them near the text that cites them
+        result.AddRange(page.Notes.Select(n => (object)new Footnote(n.Label, n.Text) { Page = page.Number }));
         return result;
     }
 
@@ -144,7 +169,10 @@ internal static partial class PdfReader
         {
             if ((item is Placed placed ? placed.Block : item) is Block block)
             {
-                blocks.Add(block);
+                int before = blocks.FindLastIndex(b => b is not Footnote);
+                if (block is Table table && before >= 0 && blocks[before] is Table above && Continues(above, table))
+                    blocks[before] = above with { Rows = above.Rows.Concat(SameRow(table.Rows[0], above.Rows[0]) ? table.Rows.Skip(1) : table.Rows).ToList() };
+                else blocks.Add(block);
                 continue;
             }
 
@@ -152,20 +180,70 @@ internal static partial class PdfReader
             var text = DotLeader().Replace(group.Text, "");
             if (text.Length == 0) continue;
 
+            int last = blocks.FindLastIndex(b => b is not Footnote);
             if (group.Bullet is { } bullet)
-                blocks.Add(new ListItem(text, group.Indent > 0 ? 1 : 0, bullet.Ordered) { Page = group.Page });
+            {
+                blocks.Add(new ListItem(text, group.Indent > 0 ? 1 : 0, bullet.Ordered, group.MarkerText) { Page = group.Page });
+            }
             else if (style.HeadingLevel(group) is { } level)
-                blocks.Add(new Heading(level, text) { Page = group.Page });
-            else if (blocks.LastOrDefault() is Paragraph previous && ContinuesOnNextPage(previous, group, text))
-                blocks[^1] = previous with { Text = JoinText(previous.Text, text) };
+            {
+                // A bold line such as "Madde 5/A – (Ek: ...)" is a label plus the article's opening words
+                if (!group.Centered && LabelAndRest().Match(text) is { Success: true } m && TextGroup.Label(m.Groups[1].Value, false) is { } label)
+                {
+                    blocks.Add(new Heading(style.LabelLevel, label) { Page = group.Page });
+                    blocks.Add(new Paragraph(text) { Page = group.Page });
+                }
+                else blocks.Add(new Heading(level, text) { Page = group.Page });
+            }
+            else if (last >= 0 && ContinuesOnNextPage(blocks[last], group, text) is { } joined)
+            {
+                blocks[last] = joined;
+            }
             else
+            {
+                if (group.RunInHeading is { } label) blocks.Add(new Heading(style.LabelLevel, label) { Page = group.Page });
                 blocks.Add(new Paragraph(text) { Page = group.Page });
+            }
+        }
+        return FlattenListDepth(blocks);
+    }
+
+    /// <summary>
+    /// A table that follows another with nothing in between and the same columns carries it on, usually past a page
+    /// break; a repeated header row is dropped.
+    /// </summary>
+    private static bool Continues(Table above, Table next) =>
+        next.Rows.Count > 0 && above.ColumnCount == next.ColumnCount && next.Page >= above.Page;
+
+    private static bool SameRow(IReadOnlyList<string> a, IReadOnlyList<string> b) => a.SequenceEqual(b);
+
+    /// <summary>A list whose items are all indented one step has no outer level to sit under.</summary>
+    private static List<Block> FlattenListDepth(List<Block> blocks)
+    {
+        for (int start = 0; start < blocks.Count; start++)
+        {
+            if (blocks[start] is not ListItem) continue;
+            int end = start;
+            while (end < blocks.Count && blocks[end] is ListItem) end++;
+            int min = blocks.Skip(start).Take(end - start).Cast<ListItem>().Min(i => i.Depth);
+            for (int i = start; i < end && min > 0; i++)
+                blocks[i] = (ListItem)blocks[i] with { Depth = ((ListItem)blocks[i]).Depth - min };
+            start = end;
         }
         return blocks;
     }
 
-    private static bool ContinuesOnNextPage(Paragraph previous, TextGroup next, string text) =>
-        previous.Page < next.Page && !SentenceEnd().IsMatch(previous.Text) && char.IsLower(text[0]);
+    /// <summary>Text cut by a page break: the block before ends mid-sentence and this one starts in lower case.</summary>
+    private static Block? ContinuesOnNextPage(Block previous, TextGroup next, string text)
+    {
+        if (previous.Page >= next.Page || !char.IsLower(text[0]) || next.Bullet != null) return null;
+        return previous switch
+        {
+            Paragraph p when !SentenceEnd().IsMatch(p.Text) => p with { Text = JoinText(p.Text, text) },
+            ListItem li when !SentenceEnd().IsMatch(li.Text) => li with { Text = JoinText(li.Text, text) },
+            _ => null,
+        };
+    }
 
     internal static string JoinText(string left, string right)
     {
@@ -178,6 +256,9 @@ internal static partial class PdfReader
     [GeneratedRegex(@"^\s*(page\s*)?[-–(]?\s*\d{1,4}\s*[-–)]?\s*((of|/)\s*\d{1,4})?\s*$", RegexOptions.IgnoreCase)]
     private static partial Regex PageNumber();
 
+    [GeneratedRegex(@"^(.{1,60}?)\s*[–\u2014-]\s+(\S.*)$")]
+    private static partial Regex LabelAndRest();
+
     [GeneratedRegex(@"\d+")]
     private static partial Regex Digits();
 
@@ -188,7 +269,8 @@ internal static partial class PdfReader
     [GeneratedRegex(@"[.!?:;""')\]]\s*$")]
     private static partial Regex SentenceEnd();
 
-    private sealed record PageText(int Number, double Height, List<Line> Lines, List<TableDetector.Found> Ruled, List<Placed> Pictures, List<Block> Recognized);
+    private sealed record PageText(int Number, double Height, List<Line> Lines, List<TableDetector.Found> Ruled, List<Placed> Pictures,
+        List<Block> Recognized, List<Footnotes.Note> Notes, string? ContinuedNote);
 
     /// <summary>A table or picture with the height it starts at, for placing it among the text.</summary>
     private sealed record Placed(Block Block, double Top);

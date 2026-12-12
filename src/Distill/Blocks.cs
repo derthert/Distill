@@ -11,7 +11,8 @@ public sealed record Heading(int Level, string Text) : Block;
 
 public sealed record Paragraph(string Text) : Block;
 
-public sealed record ListItem(string Text, int Depth = 0, bool Ordered = false) : Block;
+/// <summary>A list item. Marker keeps the source's own label, such as "a)" or "(3)", when it carries meaning.</summary>
+public sealed record ListItem(string Text, int Depth = 0, bool Ordered = false, string? Marker = null) : Block;
 
 /// <summary>A table whose first row is the header.</summary>
 public sealed record Table(IReadOnlyList<IReadOnlyList<string>> Rows) : Block
@@ -25,6 +26,9 @@ public sealed record Quote(string Text) : Block;
 
 /// <summary>Markdown taken over as is, for sources that are already Markdown.</summary>
 public sealed record RawMarkdown(string Text) : Block;
+
+/// <summary>A footnote, referenced from the text as [^Label].</summary>
+public sealed record Footnote(string Label, string Text) : Block;
 
 /// <summary>A picture. Source is the name of an image in <see cref="DistilledDocument.Images"/>, or a URL.</summary>
 public sealed record Image(string Alt, string? Source = null) : Block;

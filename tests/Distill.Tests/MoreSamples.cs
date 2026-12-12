@@ -14,6 +14,81 @@ namespace Distill.Tests;
 
 internal static class MoreSamples
 {
+    /// <summary>
+    /// Two pages laid out like a consolidated law: centred part titles, bold "Article N -" labels, lettered
+    /// clauses whose wrapped lines return to the margin, raised footnote marks and footnotes at the foot.
+    /// </summary>
+    public static byte[] LawPdf()
+    {
+        var builder = new PdfDocumentBuilder();
+        var regular = builder.AddStandard14Font(Standard14Font.Helvetica);
+        var bold = builder.AddStandard14Font(Standard14Font.HelveticaBold);
+        var italic = builder.AddStandard14Font(Standard14Font.HelveticaOblique);
+
+        var one = builder.AddPage(PageSize.A4);
+        one.AddText("CUSTOMS ACT", 12, new PdfPoint(269, 760), bold);
+        one.AddText("1", 8, new PdfPoint(360, 765), regular);
+        one.AddText("FIRST PART", 12, new PdfPoint(278, 720), bold);
+        one.AddText("General Provisions", 12, new PdfPoint(259, 703), bold);
+        one.AddText("Article 1 -", 12, new PdfPoint(106, 670), bold);
+        one.AddText("This Act sets the customs rules for goods that enter or leave the customs", 12, new PdfPoint(168, 670), regular);
+        one.AddText("territory and for the vehicles that carry them.", 12, new PdfPoint(71, 653), regular);
+        one.AddText("Article 2 -", 12, new PdfPoint(106, 620), bold);
+        one.AddText("In this Act;", 12, new PdfPoint(168, 620), regular);
+        one.AddText("a) \"Office\" means any unit of the customs administration that carries out the", 12, new PdfPoint(106, 603), regular);
+        one.AddText("formalities laid down in the customs rules;", 12, new PdfPoint(71, 586), regular);
+        one.AddText("2", 8, new PdfPoint(305, 591), regular);
+        one.AddText("b) \"Person\" means a natural or legal person and any association of persons that", 12, new PdfPoint(106, 569), regular);
+        one.AddText("may perform legal acts although it lacks the status of a legal person;", 12, new PdfPoint(71, 552), regular);
+        one.DrawLine(new PdfPoint(71, 130), new PdfPoint(220, 130), 0.5);
+        one.AddText("1", 6, new PdfPoint(71, 116), italic);
+        one.AddText("Consolidated text as amended on 2/6/2026.", 10, new PdfPoint(76, 112), italic);
+        one.AddText("2", 6, new PdfPoint(71, 100), italic);
+        one.AddText("Amended by Act 5911 of 18/6/2009, which replaced the word", 10, new PdfPoint(76, 96), italic);
+        one.AddText("\"department\" with \"office\".", 10, new PdfPoint(71, 84), italic);
+
+        var two = builder.AddPage(PageSize.A4);
+        two.AddText("Article 3 -", 12, new PdfPoint(106, 760), bold);
+        two.AddText("(Repealed: 18/6/2009-5911/68)", 12, new PdfPoint(168, 760), regular);
+        return builder.Build();
+    }
+
+    /// <summary>
+    /// A register of numbered records without ruling lines: the description wraps alone for several lines after the
+    /// other columns are done, record 3 has no code, and the table runs on to a second page.
+    /// </summary>
+    public static byte[] RecordTablePdf()
+    {
+        var builder = new PdfDocumentBuilder();
+        var font = builder.AddStandard14Font(Standard14Font.Helvetica);
+        var bold = builder.AddStandard14Font(Standard14Font.HelveticaBold);
+
+        void Record(PdfPageBuilder page, double y, string number, string[] description, string? code, string rationale)
+        {
+            page.AddText(number, 10, new PdfPoint(74, y), font);
+            for (int i = 0; i < description.Length; i++) page.AddText(description[i], 10, new PdfPoint(98, y - i * 12.5), font);
+            if (code != null) page.AddText(code, 10, new PdfPoint(330, y), font);
+            page.AddText(rationale, 10, new PdfPoint(430, y), font);
+        }
+
+        var one = builder.AddPage(PageSize.A4);
+        one.AddText("Classification decisions", 14, new PdfPoint(71, 780), bold);
+        one.AddText("No", 10, new PdfPoint(71, 740), bold);
+        one.AddText("Product description", 10, new PdfPoint(140, 740), bold);
+        one.AddText("Code", 10, new PdfPoint(330, 740), bold);
+        one.AddText("Rationale", 10, new PdfPoint(430, 740), bold);
+        Record(one, 715, "1.", new[] { "Product called Banana Cream in the", "form of banana-shaped foam pieces", "covered with a cocoa coating. It is put", "up for retail sale in 255 g packs." }, "1806.90", "GIRs 1 and 6");
+        Record(one, 655, "2.", new[] { "Preparation used in animal feeding, in", "the form of a free-flowing powder" }, "2309.90", "GIRs 1 and 6");
+        Record(one, 620, "3.", new[] { "Classification of the 253 products of", "the INN List 132" }, null, "GIRs 1");
+        Record(one, 585, "4.", new[] { "Horizontal freezer with sliding doors", "that can operate in three modes:", "1. Freezer", "2. Cooler" }, "8418.30", "GIRs 1 and 6");
+
+        var two = builder.AddPage(PageSize.A4);
+        Record(two, 780, "5.", new[] { "Display panel consisting of a liquid", "crystal module and a driver board" }, "8524.99", "GIRs 1 and 6");
+        Record(two, 745, "6.", new[] { "Aluminium rondel, stamped and", "annealed" }, "7606.91", "GIRs 1 and 6");
+        two.AddText("Requests should be sent to the secretariat by the end of the month.", 10, new PdfPoint(71, 690), font);
+        return builder.Build();
+    }
+
     /// <summary>A two-row table drawn with ruling lines; one cell wraps onto a second line.</summary>
     public static byte[] RuledTablePdf()
     {

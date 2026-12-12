@@ -17,6 +17,41 @@ public class FeatureTests
     }
 
     [Fact]
+    public void Pdf_laws_keep_labels_clauses_and_footnotes()
+    {
+        var doc = Distiller.FromBytes(MoreSamples.LawPdf(), "act.pdf");
+        var md = doc.Markdown;
+
+        Assert.StartsWith("# CUSTOMS ACT[^1]\n\n# FIRST PART General Provisions\n\n## Article 1\n\nArticle 1 - This Act sets", md);
+        Assert.Contains("a) \"Office\" means any unit of the customs administration that carries out the formalities laid down in the customs rules;[^2]\n" +
+            "b) \"Person\" means a natural or legal person and any association of persons that may perform legal acts although it lacks the status of a legal person;", md);
+        Assert.Contains("[^1]: Consolidated text as amended on 2/6/2026.", md);
+        Assert.Contains("[^2]: Amended by Act 5911 of 18/6/2009, which replaced the word \"department\" with \"office\".", md);
+        Assert.Contains("## Article 3\n\nArticle 3 - (Repealed: 18/6/2009-5911/68)", md);
+        Assert.DoesNotContain("\n2\n", md);
+
+        Assert.StartsWith("Article 2 - In this Act;", doc.Section("Article 2")!.Split("\n\n")[1]);
+        Assert.Contains("<!-- page 2 -->\n\n## Article 3", doc.ToMarkdown(pageMarkers: true));
+    }
+
+    [Fact]
+    public void Pdf_record_tables_keep_wrapped_descriptions_in_their_cells()
+    {
+        var doc = Distiller.FromBytes(MoreSamples.RecordTablePdf(), "decisions.pdf");
+        var table = Assert.Single(doc.Blocks.OfType<Table>());
+
+        Assert.Equal(7, table.Rows.Count);
+        Assert.Equal(new[] { "No Product description", "Code", "Rationale" }, table.Rows[0]);
+        Assert.Equal(new[] { "1. Product called Banana Cream in the form of banana-shaped foam pieces covered with a cocoa coating. It is put up for retail sale in 255 g packs.", "1806.90", "GIRs 1 and 6" }, table.Rows[1]);
+        Assert.Equal(new[] { "3. Classification of the 253 products of the INN List 132", "", "GIRs 1" }, table.Rows[3]);
+        Assert.Equal("4. Horizontal freezer with sliding doors that can operate in three modes: 1. Freezer 2. Cooler", table.Rows[4][0]);
+        Assert.Equal(new[] { "5. Display panel consisting of a liquid crystal module and a driver board", "8524.99", "GIRs 1 and 6" }, table.Rows[5]);
+        Assert.Equal(new[] { "6. Aluminium rondel, stamped and annealed", "7606.91", "GIRs 1 and 6" }, table.Rows[6]);
+        Assert.Contains("Requests should be sent to the secretariat", doc.Markdown);
+        Assert.DoesNotContain("| Requests", doc.Markdown);
+    }
+
+    [Fact]
     public void Pdf_pictures_are_extracted_in_place()
     {
         var doc = Distiller.FromBytes(MoreSamples.PdfWithPicture(), "chart.pdf", WithImages);

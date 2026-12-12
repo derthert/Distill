@@ -4,14 +4,24 @@ namespace Distill;
 
 public static class MarkdownWriter
 {
-    public static string Write(IEnumerable<Block> blocks)
+    /// <summary>Renders blocks as Markdown. With <paramref name="pageMarkers"/>, writes &lt;!-- page N --&gt; where each page starts.</summary>
+    public static string Write(IEnumerable<Block> blocks, bool pageMarkers = false)
     {
         var sb = new StringBuilder();
         Block? previous = null;
         var counters = new Dictionary<int, int>();
+        int? page = null;
 
         foreach (var block in blocks)
         {
+            if (pageMarkers && block.Page is { } p && p != page)
+            {
+                if (sb.Length > 0) sb.Append("\n\n");
+                sb.Append("<!-- page ").Append(p).Append(" -->");
+                page = p;
+                previous = null;
+            }
+
             // Consecutive list items stay together; everything else gets a blank line
             bool listContinues = block is ListItem && previous is ListItem;
             if (sb.Length > 0) sb.Append(listContinues ? "\n" : "\n\n");
@@ -41,7 +51,11 @@ public static class MarkdownWriter
             case ListItem li:
                 foreach (var deeper in counters.Keys.Where(k => k > li.Depth).ToList()) counters.Remove(deeper);
                 sb.Append(' ', li.Depth * 2);
-                if (li.Ordered)
+                if (li.Marker != null)
+                {
+                    sb.Append(li.Marker).Append(' ');
+                }
+                else if (li.Ordered)
                 {
                     counters[li.Depth] = counters.GetValueOrDefault(li.Depth) + 1;
                     sb.Append(counters[li.Depth]).Append(". ");
@@ -68,6 +82,10 @@ public static class MarkdownWriter
 
             case RawMarkdown raw:
                 sb.Append(raw.Text.Trim());
+                break;
+
+            case Footnote note:
+                sb.Append("[^").Append(note.Label).Append("]: ").Append(OneLine(note.Text));
                 break;
 
             case Image image:

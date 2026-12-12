@@ -53,5 +53,8 @@ public sealed class DistilledDocument
 
     public IReadOnlyList<Chunk> Chunk(ChunkOptions options) => Chunker.Split(Blocks, options);
 
+    /// <summary>The Markdown, optionally with &lt;!-- page N --&gt; markers so quotes can cite their page.</summary>
+    public string ToMarkdown(bool pageMarkers) => pageMarkers ? MarkdownWriter.Write(Blocks, pageMarkers: true) : Markdown;
+
     public override string ToString() => Markdown;
 }
