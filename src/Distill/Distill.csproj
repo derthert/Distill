@@ -3,8 +3,8 @@
   <PropertyGroup>
     <TargetFramework>net8.0</TargetFramework>
     <PackageId>Distill</PackageId>
-    <Description>Turn PDF, Word, Excel, PowerPoint, HTML and CSV files into clean, structured Markdown and heading-aware chunks for LLMs and RAG. Pure managed .NET: no Python, no native binaries, no cloud calls.</Description>
-    <PackageTags>markdown;pdf;docx;xlsx;pptx;html;rag;llm;ai;chunking;document-parsing;text-extraction;embeddings</PackageTags>
+    <Description>Turn PDF, Word, Excel, PowerPoint, EPUB, ODT, RTF, HTML and CSV files into clean, structured Markdown and heading-aware chunks for LLMs and RAG. Pure managed .NET: no Python, no native binaries, no cloud calls.</Description>
+    <PackageTags>markdown;pdf;docx;xlsx;pptx;epub;odt;rtf;html;ocr;rag;llm;ai;chunking;document-parsing;text-extraction;embeddings</PackageTags>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);CS1591</NoWarn>
     <IsTrimmable>true</IsTrimmable>

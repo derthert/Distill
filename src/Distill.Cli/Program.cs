@@ -1,4 +1,4 @@
-﻿using System.Text.Encodings.Web;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using Distill;
 
@@ -14,12 +14,13 @@ const string Usage = """
       --chunks [tokens]    Output retrieval chunks as JSON Lines (default 512 tokens)
       --keep-headers       Keep running headers and footers in PDFs
       --no-notes           Leave out slide notes
+      --images             Save pictures next to the Markdown (needs -o)
       -h, --help           Show this help
     """;
 
 string? input = null, output = null;
 int? chunkSize = null;
-bool keepHeaders = false, noNotes = false;
+bool keepHeaders = false, noNotes = false, images = false;
 
 for (int i = 0; i < args.Length; i++)
 {
@@ -41,6 +42,9 @@ for (int i = 0; i < args.Length; i++)
         case "--no-notes":
             noNotes = true;
             break;
+        case "--images":
+            images = true;
+            break;
         default:
             if (input != null) { Console.Error.WriteLine(Usage); return 2; }
             input = args[i];
@@ -54,16 +58,22 @@ if (input == null)
     return 2;
 }
 
-var options = new DistillOptions { RemoveHeadersAndFooters = !keepHeaders, IncludeSlideNotes = !noNotes };
+if (images && output == null)
+{
+    Console.Error.WriteLine("distill: --images needs an output path (-o).");
+    return 2;
+}
+
+var options = new DistillOptions { RemoveHeadersAndFooters = !keepHeaders, IncludeSlideNotes = !noNotes, ExtractImages = images };
 var extension = chunkSize != null ? ".jsonl" : ".md";
 
 try
 {
     if (!Directory.Exists(input))
     {
-        var result = Render(Distiller.FromFile(input, options));
-        if (output == null) Console.Out.Write(result);
-        else File.WriteAllText(output, result);
+        var doc = Distiller.FromFile(input, options);
+        if (output == null) Console.Out.Write(Render(doc, null));
+        else File.WriteAllText(output, Render(doc, output));
         return 0;
     }
 
@@ -75,8 +85,8 @@ try
         try
         {
             var target = Path.Combine(output, Path.ChangeExtension(Path.GetRelativePath(input, file), extension));
-            var text = Render(Distiller.FromFile(file, options));
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            var text = Render(Distiller.FromFile(file, options), target);
             File.WriteAllText(target, text);
             done++;
         }
@@ -95,9 +105,27 @@ catch (Exception e) when (e is DistillException or IOException or UnauthorizedAc
     return 1;
 }
 
-string Render(DistilledDocument doc)
+string Render(DistilledDocument doc, string? target)
 {
-    if (chunkSize == null) return doc.Markdown;
+    var markdown = target == null ? doc.Markdown : SaveImages(doc, target);
+    if (chunkSize == null) return markdown;
     var json = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
     return string.Concat(doc.Chunk(chunkSize.Value).Select(c => JsonSerializer.Serialize(c, json) + "\n"));
+}
+
+// Pictures go to "<name>_files/" beside the output, and the Markdown links are pointed there
+static string SaveImages(DistilledDocument doc, string target)
+{
+    var markdown = doc.Markdown;
+    if (doc.Images.Count == 0) return markdown;
+
+    var folderName = Path.GetFileNameWithoutExtension(target) + "_files";
+    var folder = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(target))!, folderName);
+    Directory.CreateDirectory(folder);
+    foreach (var image in doc.Images)
+    {
+        File.WriteAllBytes(Path.Combine(folder, image.Name), image.Data);
+        markdown = markdown.Replace($"]({image.Name})", $"]({Uri.EscapeDataString(folderName)}/{image.Name})");
+    }
+    return markdown;
 }

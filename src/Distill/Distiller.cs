@@ -12,9 +12,13 @@ public enum SourceFormat
     Csv,
     Text,
     Markdown,
+    Epub,
+    Odt,
+    Rtf,
+    Image,
 }
 
-public sealed class DistillOptions
+public sealed record DistillOptions
 {
     /// <summary>Drops running headers, footers and page numbers that repeat across PDF pages.</summary>
     public bool RemoveHeadersAndFooters { get; init; } = true;
@@ -25,7 +29,33 @@ public sealed class DistillOptions
     /// <summary>For HTML, keeps only the main content and drops navigation, headers and footers.</summary>
     public bool HtmlMainContentOnly { get; init; } = true;
 
+    /// <summary>Collects pictures from PDF, Word and PowerPoint files into <see cref="DistilledDocument.Images"/> and links them from the Markdown.</summary>
+    public bool ExtractImages { get; init; }
+
+    /// <summary>Reads text from scanned PDF pages and image files. Distill ships no OCR engine; plug in the one you use.</summary>
+    public IOcrEngine? Ocr { get; init; }
+
     public static DistillOptions Default { get; } = new();
+}
+
+/// <summary>Turns an image into text. Implement it over Tesseract, Azure AI Vision, a vision LLM or any other engine.</summary>
+public interface IOcrEngine
+{
+    /// <param name="image">Encoded image bytes, such as a PNG or JPEG file.</param>
+    /// <param name="mediaType">The image type, such as "image/png".</param>
+    /// <returns>The recognized text. Blank lines separate paragraphs.</returns>
+    string Recognize(byte[] image, string mediaType);
+}
+
+public static class OcrEngine
+{
+    /// <summary>Wraps a function as an <see cref="IOcrEngine"/>.</summary>
+    public static IOcrEngine From(Func<byte[], string, string> recognize) => new FuncEngine(recognize);
+
+    private sealed class FuncEngine(Func<byte[], string, string> recognize) : IOcrEngine
+    {
+        public string Recognize(byte[] image, string mediaType) => recognize(image, mediaType);
+    }
 }
 
 public sealed class DistillException : Exception
@@ -42,12 +72,14 @@ public static class Distiller
         return FromStream(stream, Path.GetFileName(path), options);
     }
 
+    /// <param name="stream">The document. It does not need to be seekable.</param>
     /// <param name="fileName">Name or extension used to tell the format, such as "report.pdf" or ".pdf". Content is sniffed when it is missing.</param>
+    /// <param name="options">Reading options, or null for the defaults.</param>
     public static DistilledDocument FromStream(Stream stream, string? fileName = null, DistillOptions? options = null)
     {
         var seekable = EnsureSeekable(stream);
         var format = FormatDetector.Detect(seekable, fileName)
-            ?? throw new DistillException($"Could not tell the format of '{fileName ?? "stream"}'. Supported: PDF, DOCX, XLSX, PPTX, HTML, CSV, TXT, MD.");
+            ?? throw new DistillException($"Could not tell the format of '{fileName ?? "stream"}'. Supported: PDF, DOCX, XLSX, PPTX, ODT, RTF, EPUB, HTML, CSV, TXT, MD and images (with OCR).");
         return FromStream(seekable, format, options);
     }
 
@@ -60,12 +92,16 @@ public static class Distiller
             return format switch
             {
                 SourceFormat.Pdf => PdfReader.Read(seekable, options),
-                SourceFormat.Docx => DocxReader.Read(seekable),
+                SourceFormat.Docx => DocxReader.Read(seekable, options),
                 SourceFormat.Xlsx => XlsxReader.Read(seekable),
                 SourceFormat.Pptx => PptxReader.Read(seekable, options),
                 SourceFormat.Html => HtmlReader.Read(seekable, options),
                 SourceFormat.Csv => CsvReader.Read(seekable),
                 SourceFormat.Markdown => TextReaders.ReadMarkdown(seekable),
+                SourceFormat.Epub => EpubReader.Read(seekable, options),
+                SourceFormat.Odt => OdtReader.Read(seekable),
+                SourceFormat.Rtf => RtfReader.Read(seekable),
+                SourceFormat.Image => ImageReader.Read(seekable, options),
                 _ => TextReaders.ReadText(seekable),
             };
         }

@@ -203,7 +203,7 @@ internal sealed class Typography
 /// <summary>Finds tables drawn as aligned columns of text, with or without ruling lines.</summary>
 internal static class TableDetector
 {
-    public sealed record Found(IReadOnlyList<IReadOnlyList<string>> Rows, IReadOnlyList<Line> Lines, double Top);
+    public sealed record Found(IReadOnlyList<IReadOnlyList<string>> Rows, IReadOnlyCollection<Word> Words, double Top);
 
     private sealed record Segment(string Text, double Left, double Right)
     {
@@ -284,7 +284,7 @@ internal static class TableDetector
         }
 
         var result = rows.Select(r => (IReadOnlyList<string>)r.Select(v => v ?? "").ToList()).ToList();
-        return new Found(result, run.Select(r => r.Line).ToList(), run[0].Line.Top);
+        return new Found(result, run.SelectMany(r => r.Line.Words).ToList(), run[0].Line.Top);
     }
 
     /// <summary>Column bands are the x ranges that some cell covers; the gaps between them are empty in every row.</summary>

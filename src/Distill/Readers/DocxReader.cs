@@ -1,5 +1,7 @@
 using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
+using A = DocumentFormat.OpenXml.Drawing;
+using DW = DocumentFormat.OpenXml.Drawing.Wordprocessing;
 using W = DocumentFormat.OpenXml.Wordprocessing;
 
 namespace Distill.Readers;
@@ -9,10 +11,12 @@ internal sealed class DocxReader
     private readonly MainDocumentPart _main;
     private readonly Dictionary<string, W.Style> _styles;
     private readonly bool _usesTitleStyle;
+    private readonly ImageStore _images;
 
-    private DocxReader(MainDocumentPart main)
+    private DocxReader(MainDocumentPart main, ImageStore images)
     {
         _main = main;
+        _images = images;
         _styles = main.StyleDefinitionsPart?.Styles?.Elements<W.Style>()
             .Where(s => s.StyleId?.Value != null)
             .GroupBy(s => s.StyleId!.Value!)
@@ -21,15 +25,16 @@ internal sealed class DocxReader
             .Any(id => StyleName(id.Val?.Value) == "title") ?? false;
     }
 
-    public static DistilledDocument Read(Stream stream)
+    public static DistilledDocument Read(Stream stream, DistillOptions options)
     {
         using var doc = WordprocessingDocument.Open(stream, false);
         var main = doc.MainDocumentPart ?? throw new DistillException("The file has no document body.");
-        var reader = new DocxReader(main);
+        var images = new ImageStore(options.ExtractImages);
+        var reader = new DocxReader(main, images);
         var blocks = new List<Block>();
         foreach (var element in main.Document?.Body?.ChildElements ?? Enumerable.Empty<OpenXmlElement>())
             reader.ReadElement(element, blocks);
-        return new DistilledDocument(SourceFormat.Docx, blocks);
+        return new DistilledDocument(SourceFormat.Docx, blocks, images: images.Images);
     }
 
     private void ReadElement(OpenXmlElement element, List<Block> blocks)
@@ -147,12 +152,17 @@ internal sealed class DocxReader
                 case W.Run run:
                     var rp = run.RunProperties;
                     spans.Add(new Inline.Span(RunText(run), IsOn(rp?.Bold), IsOn(rp?.Italic)));
+                    foreach (var drawing in run.Elements<W.Drawing>())
+                        if (Picture(drawing) is { } inRun) spans.Add(new Inline.Span(inRun, Raw: true));
                     break;
                 case W.Hyperlink link:
                     var inner = new List<Inline.Span>();
                     Collect(link, inner);
                     var url = link.Id?.Value is { } id ? _main.HyperlinkRelationships.FirstOrDefault(r => r.Id == id)?.Uri.ToString() : null;
                     spans.Add(new Inline.Span(Inline.Link(Inline.Render(inner), url), Raw: true));
+                    break;
+                case W.Drawing drawing:
+                    if (Picture(drawing) is { } picture) spans.Add(new Inline.Span(picture, Raw: true));
                     break;
                 case W.DeletedRun:
                 case W.ParagraphProperties:
@@ -162,6 +172,21 @@ internal sealed class DocxReader
                     break;
             }
         }
+    }
+
+    private string? Picture(W.Drawing drawing)
+    {
+        if (!_images.Enabled) return null;
+        var id = drawing.Descendants<A.Blip>().FirstOrDefault()?.Embed?.Value;
+        if (id == null || _main.GetPartById(id) is not ImagePart part) return null;
+
+        using var stream = part.GetStream();
+        using var buffer = new MemoryStream();
+        stream.CopyTo(buffer);
+        var name = _images.Add(buffer.ToArray(), part.ContentType, null);
+        var props = drawing.Descendants<DW.DocProperties>().FirstOrDefault();
+        var alt = props?.Description?.Value ?? props?.Title?.Value ?? "";
+        return name == null ? null : MarkdownWriter.Write(new Image(alt, name)).Trim();
     }
 
     private static string RunText(W.Run run) => string.Concat(run.ChildElements.Select(c => c switch

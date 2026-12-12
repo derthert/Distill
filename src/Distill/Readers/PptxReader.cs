@@ -12,6 +12,7 @@ internal static class PptxReader
         using var doc = PresentationDocument.Open(stream, false);
         var presentation = doc.PresentationPart ?? throw new DistillException("The file has no slides.");
         var blocks = new List<Block>();
+        var images = new ImageStore(options.ExtractImages);
         int number = 0;
 
         foreach (var slideId in presentation.Presentation?.SlideIdList?.Elements<P.SlideId>() ?? Enumerable.Empty<P.SlideId>())
@@ -19,12 +20,12 @@ internal static class PptxReader
             if (slideId.RelationshipId?.Value is not { } rel || presentation.GetPartById(rel) is not SlidePart slide) continue;
             number++;
             if (slide.Slide?.Show?.Value == false) continue;
-            ReadSlide(slide, number, options, blocks);
+            ReadSlide(slide, number, options, images, blocks);
         }
-        return new DistilledDocument(SourceFormat.Pptx, blocks, number);
+        return new DistilledDocument(SourceFormat.Pptx, blocks, number, images.Images);
     }
 
-    private static void ReadSlide(SlidePart slide, int number, DistillOptions options, List<Block> blocks)
+    private static void ReadSlide(SlidePart slide, int number, DistillOptions options, ImageStore images, List<Block> blocks)
     {
         var tree = slide.Slide?.CommonSlideData?.ShapeTree;
         if (tree == null) return;
@@ -35,8 +36,9 @@ internal static class PptxReader
 
         blocks.Add(new Heading(2, titleText.Length > 0 ? titleText : $"Slide {number}") { Page = number });
 
-        foreach (var element in tree.Descendants().Where(e => e is P.Shape or P.GraphicFrame))
+        foreach (var element in tree.Descendants().Where(e => e is P.Shape or P.GraphicFrame or P.Picture))
         {
+            if (element is P.Picture picture && ReadPicture(picture, slide, number, images) is { } image) blocks.Add(image);
             if (element is P.Shape shape && shape != title) ReadShape(shape, number, blocks);
             if (element is P.GraphicFrame frame && frame.Descendants<A.Table>().FirstOrDefault() is { } table) ReadTable(table, number, blocks);
         }
@@ -66,6 +68,20 @@ internal static class PptxReader
             else
                 blocks.Add(new Paragraph(text) { Page = number });
         }
+    }
+
+    private static Image? ReadPicture(P.Picture picture, SlidePart slide, int number, ImageStore images)
+    {
+        if (!images.Enabled) return null;
+        var id = picture.BlipFill?.Blip?.Embed?.Value;
+        if (id == null || slide.GetPartById(id) is not ImagePart part) return null;
+
+        using var stream = part.GetStream();
+        using var buffer = new MemoryStream();
+        stream.CopyTo(buffer);
+        var name = images.Add(buffer.ToArray(), part.ContentType, number);
+        var alt = picture.NonVisualPictureProperties?.NonVisualDrawingProperties?.Description?.Value ?? "";
+        return name == null ? null : new Image(alt, name) { Page = number };
     }
 
     private static void ReadTable(A.Table table, int number, List<Block> blocks)

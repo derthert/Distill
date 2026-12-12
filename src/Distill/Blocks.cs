@@ -25,3 +25,9 @@ public sealed record Quote(string Text) : Block;
 
 /// <summary>Markdown taken over as is, for sources that are already Markdown.</summary>
 public sealed record RawMarkdown(string Text) : Block;
+
+/// <summary>A picture. Source is the name of an image in <see cref="DistilledDocument.Images"/>, or a URL.</summary>
+public sealed record Image(string Alt, string? Source = null) : Block;
+
+/// <summary>Image bytes pulled out of a document when <see cref="DistillOptions.ExtractImages"/> is on.</summary>
+public sealed record DocumentImage(string Name, string MediaType, byte[] Data, int? Page);

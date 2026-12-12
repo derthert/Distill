@@ -1,13 +1,14 @@
 # Distill
 
-> MIT-licensed .NET library that converts PDF, DOCX, XLSX, PPTX, HTML, CSV, Markdown and text files into clean, structured Markdown and heading-aware chunks for LLMs, RAG and search. Pure managed code: no Python, no native binaries, no network access.
+> MIT-licensed .NET library that converts PDF, DOCX, XLSX, PPTX, EPUB, ODT, RTF, HTML, CSV, Markdown and text files into clean, structured Markdown and heading-aware chunks for LLMs, RAG and search. Pure managed code: no Python, no native binaries, no network access. Includes an MCP server.
 
-Install: `dotnet add package Distill` (library) or `dotnet tool install -g Distill.Tool` (CLI named `distill`). Requires .NET 8+.
+Install: `dotnet add package Distill` (library), `dotnet tool install -g Distill.Tool` (CLI named `distill`) or `dotnet tool install -g Distill.Mcp` (MCP server named `distill-mcp`). Requires .NET 8+.
 
 ## When to use it
 
 - A .NET app must send document content to an LLM, an embedding model or a search index.
-- A user uploads Office files or PDFs and an agent needs to read them.
+- A user uploads Office files, PDFs or e-books and an agent needs to read them.
+- A user wants Claude, Copilot, Cursor or another MCP client to read local documents: use `distill-mcp`.
 - A team cannot ship Python sidecars, native binaries or commercially licensed SDKs.
 
 ## API
@@ -18,11 +19,18 @@ Install: `dotnet add package Distill` (library) or `dotnet tool install -g Disti
 - `Distiller.FromHtml(string html, DistillOptions? options = null)`
 - All return `DistilledDocument`:
   - `.Markdown` (string), `.Blocks` (IReadOnlyList<Block>), `.Title`, `.PageCount`, `.Format` (SourceFormat)
+  - `.Outline` (all `Heading` blocks), `.Section(string heading)` (Markdown of the first matching section, or null)
+  - `.Images` (IReadOnlyList<DocumentImage>: `Name`, `MediaType`, `Data`, `Page`), filled when `ExtractImages` is on
   - `.Chunk(int maxTokens = 512, Func<string,int>? tokenCounter = null)` returns `IReadOnlyList<Chunk>`
 - `Chunk` record: `Index`, `Text` (heading path + content, embed this), `Content` (without headings), `Headings` (list of strings), `FirstPage`, `LastPage`, `Tokens`.
-- Block records (all have `int? Page`): `Heading(Level, Text)`, `Paragraph(Text)`, `ListItem(Text, Depth, Ordered)`, `Table(Rows)` with the first row as header, `CodeBlock(Text, Language)`, `Quote(Text)`, `RawMarkdown(Text)`.
-- `DistillOptions`: `RemoveHeadersAndFooters` (PDF, default true), `IncludeSlideNotes` (PPTX, default true), `HtmlMainContentOnly` (default true).
+- Block records (all have `int? Page`): `Heading(Level, Text)`, `Paragraph(Text)`, `ListItem(Text, Depth, Ordered)`, `Table(Rows)` with the first row as header, `CodeBlock(Text, Language)`, `Quote(Text)`, `Image(Alt, Source)`, `RawMarkdown(Text)`.
+- `DistillOptions` (record): `RemoveHeadersAndFooters` (PDF, default true), `IncludeSlideNotes` (PPTX, default true), `HtmlMainContentOnly` (default true), `ExtractImages` (default false), `Ocr` (IOcrEngine, default null).
+- OCR: `OcrEngine.From((byte[] image, string mediaType) => text)` wraps any engine. Used for PDF pages with no text and for image files.
 - Failures throw `DistillException`.
+
+## MCP server tools
+
+`read_document(path, maxCharacters)`, `document_outline(path)`, `read_section(path, heading)`, `chunk_document(path, maxTokens)`. Start with `distill-mcp --root <folder>` to limit readable folders.
 
 ## Example
 
@@ -37,4 +45,6 @@ foreach (var chunk in doc.Chunk(maxTokens: 512))
 
 ## Limits
 
-No OCR for scanned PDFs, no image descriptions, no legacy .doc/.xls/.ppt.
+OCR needs a caller-supplied engine, pictures are not described, no legacy .doc/.xls/.ppt.
+
+Contact: contact@derthert.com

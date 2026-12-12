@@ -22,6 +22,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Distill\Distill.csproj" />
+    <ProjectReference Include="..\..\src\Distill.Mcp\Distill.Mcp.csproj" />
   </ItemGroup>
 
 </Project>

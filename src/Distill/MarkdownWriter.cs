@@ -69,6 +69,11 @@ public static class MarkdownWriter
             case RawMarkdown raw:
                 sb.Append(raw.Text.Trim());
                 break;
+
+            case Image image:
+                var alt = OneLine(image.Alt).Replace("[", "\\[").Replace("]", "\\]");
+                sb.Append(image.Source != null ? $"![{alt}]({image.Source.Replace(" ", "%20")})" : $"*[Image: {alt}]*");
+                break;
         }
     }
 

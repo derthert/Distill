@@ -8,7 +8,7 @@
     <ToolCommandName>distill</ToolCommandName>
     <PackageId>Distill.Tool</PackageId>
     <Description>Command-line tool for Distill: convert documents and whole folders into clean Markdown or retrieval chunks (JSON Lines).</Description>
-    <PackageTags>markdown;pdf;docx;rag;llm;cli;dotnet-tool</PackageTags>
+    <PackageTags>markdown;pdf;docx;epub;rag;llm;cli;dotnet-tool</PackageTags>
   </PropertyGroup>
 
   <ItemGroup>

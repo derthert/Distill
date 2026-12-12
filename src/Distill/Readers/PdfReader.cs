@@ -14,21 +14,60 @@ internal static partial class PdfReader
     public static DistilledDocument Read(Stream stream, DistillOptions options)
     {
         using var pdf = PdfDocument.Open(stream);
-        var pages = pdf.GetPages().Select(ReadPage).ToList();
+        var images = new ImageStore(options.ExtractImages);
+        var pages = pdf.GetPages().Select(p => ReadPage(p, options, images)).ToList();
 
         if (options.RemoveHeadersAndFooters) RemoveRunningText(pages);
 
-        var items = pages.SelectMany(p => Layout(p)).ToList();
+        var items = pages.SelectMany(Layout).ToList();
         var style = Typography.From(items.OfType<TextGroup>());
-        return new DistilledDocument(SourceFormat.Pdf, Emit(items, style), pdf.NumberOfPages);
+        return new DistilledDocument(SourceFormat.Pdf, Emit(items, style), pdf.NumberOfPages, images.Images);
     }
 
-    private static PageText ReadPage(Page page)
+    private static PageText ReadPage(Page page, DistillOptions options, ImageStore images)
     {
         var words = page.GetWords(NearestNeighbourWordExtractor.Instance)
             .Where(w => !string.IsNullOrWhiteSpace(w.Text))
             .ToList();
-        return new PageText(page.Number, page.Height, Line.Group(words).Select(AttachBullet).ToList());
+        var lines = Line.Group(words).Select(AttachBullet).ToList();
+        var ruled = RuledTables.Find(page.Paths, lines);
+
+        // A page with pictures but no text is a scan: hand it to OCR when an engine is set
+        bool scanned = words.Count == 0 && options.Ocr != null;
+        var pictures = new List<Placed>();
+        var recognized = new List<Block>();
+        if (images.Enabled || scanned)
+        {
+            foreach (var image in Pictures(page).OrderByDescending(i => i.BoundingBox.Top))
+            {
+                if (Encode(image) is not var (data, type)) continue;
+                if (scanned) recognized.AddRange(Ocr.Paragraphs(options.Ocr!.Recognize(data, type), page.Number));
+                if (image.WidthInSamples >= 24 && image.HeightInSamples >= 24 && images.Add(data, type, page.Number) is { } name)
+                    pictures.Add(new Placed(new Image("", name) { Page = page.Number }, image.BoundingBox.Top));
+            }
+        }
+        return new PageText(page.Number, page.Height, lines, ruled, pictures, recognized);
+    }
+
+    private static IEnumerable<IPdfImage> Pictures(Page page)
+    {
+        try { return page.GetImages().Where(i => !i.IsImageMask).ToList(); }
+        catch (Exception) { return Array.Empty<IPdfImage>(); }
+    }
+
+    private static (byte[] Data, string Type)? Encode(IPdfImage image)
+    {
+        try
+        {
+            var raw = image.RawBytes.ToArray();
+            if (ImageStore.MediaTypeOf(raw) == "image/jpeg") return (raw, "image/jpeg");
+            if (image.TryGetPng(out var png)) return (png, "image/png");
+        }
+        catch (Exception)
+        {
+            // Unsupported colour spaces and filters are skipped rather than failing the document
+        }
+        return null;
     }
 
     /// <summary>A bullet or step number set apart from its text would otherwise read as a table column.</summary>
@@ -65,36 +104,47 @@ internal static partial class PdfReader
     /// <summary>Finds tables on a page, then orders the remaining text into blocks.</summary>
     private static IEnumerable<object> Layout(PageText page)
     {
-        var tables = TableDetector.Find(page.Lines);
-        var used = tables.SelectMany(t => t.Lines).ToHashSet();
-        var words = page.Lines.Where(l => !used.Contains(l)).SelectMany(l => l.Words).ToList();
+        if (page.Recognized.Count > 0) return page.Pictures.Select(p => (object)p.Block).Concat(page.Recognized);
 
-        var groups = new List<TextGroup>();
+        // Ruled tables are certain; aligned-column tables are looked for in the remaining lines
+        var used = page.Ruled.SelectMany(t => t.Words).ToHashSet();
+        var tables = page.Ruled.Concat(TableDetector.Find(page.Lines.Where(l => !l.Words.Any(used.Contains)).ToList())).ToList();
+        used.UnionWith(tables.SelectMany(t => t.Words));
+        var words = page.Lines.SelectMany(l => l.Words).Where(w => !used.Contains(w)).ToList();
+
+        var result = new List<object>();
         if (words.Count > 0)
         {
             var blocks = DocstrumBoundingBoxes.Instance.GetBlocks(words);
             foreach (var block in UnsupervisedReadingOrderDetector.Instance.Get(blocks))
-                groups.AddRange(TextGroup.Split(block.TextLines.Select(l => Line.From(l.Words)).ToList(), page.Number));
+                result.AddRange(TextGroup.Split(block.TextLines.Select(l => Line.From(l.Words)).ToList(), page.Number));
         }
 
-        // Each table goes before the first text block that sits below its top edge
-        var result = new List<object>(groups);
-        foreach (var table in tables.OrderByDescending(t => t.Top))
+        // Tables and pictures go before the first item that sits below their top edge
+        var placed = tables.Select(t => new Placed(new Table(t.Rows) { Page = page.Number }, t.Top)).Concat(page.Pictures);
+        foreach (var item in placed.OrderByDescending(p => p.Top))
         {
-            int index = result.FindIndex(o => o is TextGroup g && g.Top < table.Top);
-            result.Insert(index < 0 ? result.Count : index, new PageTable(table.Rows, page.Number, table.Top));
+            int index = result.FindIndex(o => Top(o) < item.Top);
+            result.Insert(index < 0 ? result.Count : index, item);
         }
         return result;
     }
+
+    private static double Top(object item) => item switch
+    {
+        TextGroup g => g.Top,
+        Placed p => p.Top,
+        _ => double.MaxValue,
+    };
 
     private static List<Block> Emit(List<object> items, Typography style)
     {
         var blocks = new List<Block>();
         foreach (var item in items)
         {
-            if (item is PageTable table)
+            if ((item is Placed placed ? placed.Block : item) is Block block)
             {
-                blocks.Add(new Table(table.Rows) { Page = table.Page });
+                blocks.Add(block);
                 continue;
             }
 
@@ -138,7 +188,8 @@ internal static partial class PdfReader
     [GeneratedRegex(@"[.!?:;""')\]]\s*$")]
     private static partial Regex SentenceEnd();
 
-    private sealed record PageText(int Number, double Height, List<Line> Lines);
+    private sealed record PageText(int Number, double Height, List<Line> Lines, List<TableDetector.Found> Ruled, List<Placed> Pictures, List<Block> Recognized);
 
-    private sealed record PageTable(IReadOnlyList<IReadOnlyList<string>> Rows, int Page, double Top);
+    /// <summary>A table or picture with the height it starts at, for placing it among the text.</summary>
+    private sealed record Placed(Block Block, double Top);
 }

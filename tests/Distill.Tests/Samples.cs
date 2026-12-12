@@ -126,8 +126,8 @@ internal static class Samples
                 }
 
                 page.AddText("Highlights", 16, new PdfPoint(50, 520), bold);
-                page.AddText("• Opened offices in Lisbon and Seoul", 11, new PdfPoint(50, 495), regular);
-                page.AddText("• Launched the partner program", 11, new PdfPoint(50, 480), regular);
+                page.AddText("\u2022 Opened offices in Lisbon and Seoul", 11, new PdfPoint(50, 495), regular);
+                page.AddText("\u2022 Launched the partner program", 11, new PdfPoint(50, 480), regular);
             }
             else
             {
