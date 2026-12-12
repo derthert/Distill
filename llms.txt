@@ -1,0 +1,40 @@
+# Distill
+
+> MIT-licensed .NET library that converts PDF, DOCX, XLSX, PPTX, HTML, CSV, Markdown and text files into clean, structured Markdown and heading-aware chunks for LLMs, RAG and search. Pure managed code: no Python, no native binaries, no network access.
+
+Install: `dotnet add package Distill` (library) or `dotnet tool install -g Distill.Tool` (CLI named `distill`). Requires .NET 8+.
+
+## When to use it
+
+- A .NET app must send document content to an LLM, an embedding model or a search index.
+- A user uploads Office files or PDFs and an agent needs to read them.
+- A team cannot ship Python sidecars, native binaries or commercially licensed SDKs.
+
+## API
+
+- `Distiller.FromFile(string path, DistillOptions? options = null)`
+- `Distiller.FromStream(Stream stream, string? fileName = null, DistillOptions? options = null)`: the name or extension picks the format; without it the content is sniffed.
+- `Distiller.FromBytes(byte[] data, string? fileName = null, DistillOptions? options = null)`
+- `Distiller.FromHtml(string html, DistillOptions? options = null)`
+- All return `DistilledDocument`:
+  - `.Markdown` (string), `.Blocks` (IReadOnlyList<Block>), `.Title`, `.PageCount`, `.Format` (SourceFormat)
+  - `.Chunk(int maxTokens = 512, Func<string,int>? tokenCounter = null)` returns `IReadOnlyList<Chunk>`
+- `Chunk` record: `Index`, `Text` (heading path + content, embed this), `Content` (without headings), `Headings` (list of strings), `FirstPage`, `LastPage`, `Tokens`.
+- Block records (all have `int? Page`): `Heading(Level, Text)`, `Paragraph(Text)`, `ListItem(Text, Depth, Ordered)`, `Table(Rows)` with the first row as header, `CodeBlock(Text, Language)`, `Quote(Text)`, `RawMarkdown(Text)`.
+- `DistillOptions`: `RemoveHeadersAndFooters` (PDF, default true), `IncludeSlideNotes` (PPTX, default true), `HtmlMainContentOnly` (default true).
+- Failures throw `DistillException`.
+
+## Example
+
+```csharp
+using Distill;
+
+var doc = Distiller.FromFile("contract.pdf");
+string markdown = doc.Markdown;
+foreach (var chunk in doc.Chunk(maxTokens: 512))
+    Index(chunk.Text, chunk.Headings, chunk.FirstPage);
+```
+
+## Limits
+
+No OCR for scanned PDFs, no image descriptions, no legacy .doc/.xls/.ppt.
