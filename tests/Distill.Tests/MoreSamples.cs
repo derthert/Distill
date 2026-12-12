@@ -89,6 +89,46 @@ internal static class MoreSamples
         return builder.Build();
     }
 
+    /// <summary>
+    /// A consolidated regulation: parts and chapters set alike in centred bold, a bracketed raised endnote reference,
+    /// two adjacent raised footnote marks, and endnotes listed at the end with a hanging indent.
+    /// </summary>
+    public static byte[] RegulationPdf()
+    {
+        var builder = new PdfDocumentBuilder();
+        var font = builder.AddStandard14Font(Standard14Font.Helvetica);
+        var bold = builder.AddStandard14Font(Standard14Font.HelveticaBold);
+
+        var one = builder.AddPage(PageSize.A4);
+        void Centred(string text, double y) => one.AddText(text, 11, new PdfPoint(297 - text.Length * 3.4, y), bold);
+        Centred("CUSTOMS REGULATION", 790);
+        Centred("PART I", 755);
+        Centred("General Provisions", 735);
+        Centred("CHAPTER I", 702);
+        Centred("Aim and Scope", 682);
+        one.AddText("ARTICLE 1 -", 11, new PdfPoint(99, 650), bold);
+        one.AddText("(1) This Regulation sets out how the customs rules are applied to goods", 11, new PdfPoint(168, 650), font);
+        one.AddText("and persons. (Amended:OG-1/2/2024)", 11, new PdfPoint(71, 636), font);
+        one.AddText("(1)", 7, new PdfPoint(258, 640), font);
+        Centred("CHAPTER II", 622);
+        Centred("Definitions", 602);
+        one.AddText("ARTICLE 2 -", 11, new PdfPoint(99, 570), bold);
+        one.AddText("(1) In this Regulation the terms of the Customs Act apply as defined.", 11, new PdfPoint(168, 570), font);
+        Centred("PART II", 548);
+        Centred("Final Provisions", 528);
+        Centred("CHAPTER I", 495);
+        Centred("Entry into Force", 475);
+        one.AddText("ARTICLE 3 -", 11, new PdfPoint(99, 443), bold);
+        one.AddText("(2)", 7, new PdfPoint(473, 447), font);
+        one.AddText("(1) This Regulation enters into force on the date of publication.", 11, new PdfPoint(168, 443), font);
+        one.AddText("(2)", 7, new PdfPoint(99, 404), font);
+        one.AddText("This change enters into force thirty days after its publication in the", 11, new PdfPoint(113, 400), font);
+        one.AddText("Official Gazette.", 11, new PdfPoint(71, 386), font);
+        one.AddText("(1)", 7, new PdfPoint(99, 374), font);
+        one.AddText("This change enters into force on the first day of the next year.", 11, new PdfPoint(113, 370), font);
+        return builder.Build();
+    }
+
     /// <summary>A two-row table drawn with ruling lines; one cell wraps onto a second line.</summary>
     public static byte[] RuledTablePdf()
     {

@@ -23,7 +23,7 @@ internal static partial class PdfReader
 
         var items = pages.SelectMany(Layout).ToList();
         var style = Typography.From(items.OfType<TextGroup>());
-        return new DistilledDocument(SourceFormat.Pdf, ResolveEndnotes(Emit(items, style), labels), pdf.NumberOfPages, images.Images);
+        return new DistilledDocument(SourceFormat.Pdf, Divisions(ResolveEndnotes(Emit(items, style), labels)), pdf.NumberOfPages, images.Images);
     }
 
     private static PageText ReadPage(Page page, DistillOptions options, ImageStore images, HashSet<string> labels)
@@ -116,8 +116,14 @@ internal static partial class PdfReader
         // Chapter names in footers repeat only within their chapter, so a few pages is enough
         int threshold = Math.Min(3, Math.Max(2, (pages.Count + 1) / 2));
 
+        // A running title is still the document's title: keep its first copy at the top of the first page
+        Line? title = pages.Count > 0 ? pages[0].Lines.Where(l => l.Top > pages[0].Height * (1 - MarginBand) && !PageNumber().IsMatch(l.Text)
+            && l.Text.Count(char.IsLetter) >= 8 && counts[Fingerprint(l.Text)] >= threshold).MaxBy(l => l.Top) : null;
+        if (title != null && pages[0].Lines.Any(l => l != title && !PageNumber().IsMatch(l.Text)
+            && (l.Size > title.Size * 1.05 || (l.Top > title.Top && counts[Fingerprint(l.Text)] < threshold)))) title = null;
+
         foreach (var page in pages)
-            page.Lines.RemoveAll(l => InMargin(page, l) && (counts[Fingerprint(l.Text)] >= threshold || PageNumber().IsMatch(l.Text)));
+            page.Lines.RemoveAll(l => l != title && InMargin(page, l) && (counts[Fingerprint(l.Text)] >= threshold || PageNumber().IsMatch(l.Text)));
     }
 
     private static string Fingerprint(string text) => Digits().Replace(text.ToLowerInvariant(), "#").Trim();
@@ -143,7 +149,7 @@ internal static partial class PdfReader
         }
 
         // Tables and pictures go before the first item that sits below their top edge
-        var placed = tables.Select(t => new Placed(new Table(t.Rows) { Page = page.Number }, t.Top)).Concat(page.Pictures);
+        var placed = tables.Select(t => new Placed(new Table(t.Rows) { Page = page.Number, RowPages = t.Rows.Select(_ => page.Number).ToList() }, t.Top)).Concat(page.Pictures);
         foreach (var item in placed.OrderByDescending(p => p.Top))
         {
             int index = result.FindIndex(o => Top(o) < item.Top);
@@ -171,7 +177,26 @@ internal static partial class PdfReader
             {
                 int before = blocks.FindLastIndex(b => b is not Footnote);
                 if (block is Table table && before >= 0 && blocks[before] is Table above && Continues(above, table))
-                    blocks[before] = above with { Rows = above.Rows.Concat(SameRow(table.Rows[0], above.Rows[0]) ? table.Rows.Skip(1) : table.Rows).ToList() };
+                {
+                    int skip = SameRow(table.Rows[0], above.Rows[0]) ? 1 : 0;
+
+                    // A cell cut by the page break: the new page opens with a row holding only the rest of that cell
+                    if (table.Page > above.Page && table.Rows.Count > skip && above.Rows.Count > 1
+                        && table.Rows[skip].Count(v => v.Length > 0) == 1 && table.Rows[skip].ToList().FindIndex(v => v.Length > 0) is var cut
+                        && cut < above.Rows[^1].Count && above.Rows[^1][cut].Length > 0 && above.Rows[^1].Count(v => v.Length > 0) > 1)
+                    {
+                        var tail = above.Rows[^1].ToList();
+                        tail[cut] = JoinText(tail[cut], table.Rows[skip][cut]);
+                        above = above with { Rows = above.Rows.Take(above.Rows.Count - 1).Append(tail).ToList() };
+                        table = table with { Rows = table.Rows.Take(skip).Concat(table.Rows.Skip(skip + 1)).ToList(),
+                            RowPages = table.RowPages?.Take(skip).Concat(table.RowPages.Skip(skip + 1)).ToList() };
+                    }
+                    blocks[before] = above with
+                    {
+                        Rows = above.Rows.Concat(table.Rows.Skip(skip)).ToList(),
+                        RowPages = above.RowPages is { } a && table.RowPages is { } b ? a.Concat(b.Skip(skip)).ToList() : null,
+                    };
+                }
                 else blocks.Add(block);
                 continue;
             }
@@ -205,8 +230,28 @@ internal static partial class PdfReader
                 blocks.Add(new Paragraph(text) { Page = group.Page });
             }
         }
-        return FlattenListDepth(blocks);
+        return NestLetteredItems(FlattenListDepth(blocks));
     }
+
+    /// <summary>"a)" items that follow a "1." item belong under it, as clauses of that paragraph.</summary>
+    private static List<Block> NestLetteredItems(List<Block> blocks)
+    {
+        ListItem? numbered = null;
+        for (int i = 0; i < blocks.Count; i++)
+        {
+            if (blocks[i] is not ListItem { Marker: { } marker } item) { if (blocks[i] is not Footnote) numbered = null; continue; }
+            if (NumberedMarker().IsMatch(marker)) numbered = item;
+            else if (numbered != null && LetteredMarker().IsMatch(marker) && item.Depth <= numbered.Depth)
+                blocks[i] = item with { Depth = numbered.Depth + 1 };
+        }
+        return blocks;
+    }
+
+    [GeneratedRegex(@"^\(?\d{1,3}[.)]$")]
+    private static partial Regex NumberedMarker();
+
+    [GeneratedRegex(@"^\(?(\p{Ll}|[ivx]{2,4})[.)]$")]
+    private static partial Regex LetteredMarker();
 
     /// <summary>
     /// A table that follows another with nothing in between and the same columns carries it on, usually past a page
@@ -287,6 +332,67 @@ internal static partial class PdfReader
         return result;
     }
 
+    /// <summary>
+    /// Legal texts and long reports nest their divisions: "BİRİNCİ KİTAP", "İKİNCİ KISIM", "ÜÇÜNCÜ BÖLÜM" or "PART II",
+    /// all set in the same type. The division words rank in the order they first appear, everything else moves below them,
+    /// and a division whose name sits on the next line takes it in.
+    /// </summary>
+    private static List<Block> Divisions(List<Block> blocks)
+    {
+        string? Word(Block b) => b switch
+        {
+            Heading h => DivisionWord(h.Text),
+            Paragraph p when p.Text.Length <= 120 && !p.Text.EndsWith('.') => DivisionWord(p.Text),
+            _ => null,
+        };
+
+        var words = blocks.Select(Word).ToList();
+        var ranks = new List<string>();
+        foreach (var w in words.OfType<string>())
+            if (!ranks.Contains(w) && words.Count(x => x == w) >= 2 && blocks.Where((b, i) => words[i] == w).Any(b => b is Heading)) ranks.Add(w);
+        if (ranks.Count < 2) return blocks;
+
+        int first = words.FindIndex(w => w != null && ranks.Contains(w));
+        int top = blocks.Take(first).OfType<Heading>().Any() ? 2 : 1;
+        int below = Math.Min(top + ranks.Count, 6);
+
+        var result = new List<Block>();
+        for (int i = 0; i < blocks.Count; i++)
+        {
+            var block = blocks[i];
+            if (words[i] is { } w && ranks.Contains(w))
+            {
+                var text = Inline.StripEmphasis(BlockText(block)!);
+                // "DÖRDÜNCÜ AYIRIM" then "Diğer Hükümler": the name of the division is the heading that follows
+                if (DivisionWord(text) is not null && OnlyDivision().IsMatch(text) && i + 1 < blocks.Count
+                    && blocks[i + 1] is Heading next && Word(next) == null && !next.Text.StartsWith("Madde", StringComparison.OrdinalIgnoreCase))
+                {
+                    text += " " + next.Text;
+                    i++;
+                }
+                result.Add(new Heading(Math.Min(top + ranks.IndexOf(w), 6), text) { Page = block.Page });
+            }
+            else if (block is Heading h && i > first && h.Level < below) result.Add(h with { Level = below });
+            else if (block is Heading title && i < first) result.Add(title with { Level = 1 });
+            else result.Add(block);
+        }
+        return result;
+    }
+
+    /// <summary>The division word of a heading such as "İKİNCİ KISIM Genel Hükümler" or "PART II", in upper case.</summary>
+    private static string? DivisionWord(string text)
+    {
+        var m = DivisionHeading().Match(Inline.StripEmphasis(text));
+        if (!m.Success) return null;
+        return (m.Groups["a"].Success ? m.Groups["a"] : m.Groups["b"]).Value.ToUpperInvariant();
+    }
+
+    [GeneratedRegex(@"^(\p{Lu}+(İNCİ|INCI|UNCU|ÜNCÜ|NCİ|NCI|NCU|NCÜ)|FIRST|SECOND|THIRD|FOURTH|FIFTH|SIXTH|SEVENTH|EIGHTH|NINTH|TENTH)\s+(?<a>\p{Lu}{3,})\b(?![\p{Ll}])|^(?<b>PART|TITLE|BOOK|CHAPTER|SECTION|DIVISION)\s+([IVXLC]+|ONE|TWO|THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|NINE|TEN)\b")]
+    private static partial Regex DivisionHeading();
+
+    [GeneratedRegex(@"^\S+\s+\S+$")]
+    private static partial Regex OnlyDivision();
+
     private static string? BlockText(Block block) => block switch
     {
         Paragraph p => p.Text,
@@ -339,7 +445,7 @@ internal static partial class PdfReader
     [GeneratedRegex(@"^\s*(page\s*)?[-–(]?\s*\d{1,4}\s*[-–)]?\s*((of|/)\s*\d{1,4})?\s*$", RegexOptions.IgnoreCase)]
     private static partial Regex PageNumber();
 
-    [GeneratedRegex(@"^(.{1,60}?)\s*[–\u2014-]\s+(\S.*)$")]
+    [GeneratedRegex(@"^(.{1,60}?)\s*[–\u2014-]\s*(?=[\p{L}(\d])(\S.*)$")]
     private static partial Regex LabelAndRest();
 
     [GeneratedRegex(@"\d+")]

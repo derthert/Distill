@@ -23,7 +23,7 @@ public class FeatureTests
         var md = doc.Markdown;
 
         Assert.StartsWith("# CUSTOMS ACT[^1]\n\n# FIRST PART General Provisions\n\n## Article 1\n\nArticle 1 - This Act sets", md);
-        Assert.Contains("a) \"Office\" means any unit of the customs administration that carries out the formalities laid down in the customs rules;[^2]\n" +
+        Assert.Contains("a) \"Office\" means any unit of the customs administration that carries out the formalities laid down in the customs rules;[^2]\n\n" +
             "b) \"Person\" means a natural or legal person and any association of persons that may perform legal acts although it lacks the status of a legal person;", md);
         Assert.Contains("[^1]: Consolidated text as amended on 2/6/2026.", md);
         Assert.Contains("[^2]: Amended by Act 5911 of 18/6/2009, which replaced the word \"department\" with \"office\".", md);
@@ -49,6 +49,34 @@ public class FeatureTests
         Assert.Equal(new[] { "6. Aluminium rondel, stamped and annealed", "7606.91", "GIRs 1 and 6" }, table.Rows[6]);
         Assert.Contains("Requests should be sent to the secretariat", doc.Markdown);
         Assert.DoesNotContain("| Requests", doc.Markdown);
+    }
+
+    [Fact]
+    public void Pdf_divisions_nest_and_endnotes_become_footnotes()
+    {
+        var md = Distiller.FromBytes(MoreSamples.RegulationPdf(), "regulation.pdf").Markdown;
+
+        Assert.StartsWith("# CUSTOMS REGULATION\n\n## PART I General Provisions\n\n### CHAPTER I Aim and Scope\n\n#### ARTICLE 1", md);
+        Assert.Contains("### CHAPTER II Definitions", md);
+        Assert.Contains("## PART II Final Provisions", md);
+        Assert.Contains("goods and persons. (Amended:OG-1/2/2024)[^1]", md);
+        Assert.Contains("[^1]: This change enters into force on the first day of the next year.", md);
+        Assert.Contains("on the date of publication.[^2]", md);
+        Assert.Contains("[^2]: This change enters into force thirty days after its publication in the Official Gazette.", md);
+        Assert.DoesNotContain("\n(1)\n", md);
+        Assert.DoesNotContain("\uE000", md);
+        Assert.DoesNotContain("\uE001", md);
+    }
+
+    [Fact]
+    public void Pdf_page_markers_split_tables_that_run_over_pages()
+    {
+        var doc = Distiller.FromBytes(MoreSamples.RecordTablePdf(), "decisions.pdf");
+        var md = doc.ToMarkdown(pageMarkers: true);
+
+        Assert.Single(doc.Blocks.OfType<Table>());
+        Assert.Contains("| 4. Horizontal freezer", md);
+        Assert.Contains("<!-- page 2 -->\n\n| No Product description | Code | Rationale |\n| --- | --- | --- |\n| 5. Display panel", md);
     }
 
     [Fact]

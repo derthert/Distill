@@ -258,7 +258,7 @@ claude mcp add distill -- distill-mcp --root ~/Documents
 
 | | Headings | Lists | Tables | Links | Bold / italic | Pages | Also |
 | --- | :-: | :-: | :-: | :-: | :-: | :-: | --- |
-| **PDF** | ✓ by font size | ✓ | ✓ ruled grids and column layout | | | ✓ | Drops running headers, footers and page numbers; joins hyphenated words and paragraphs split across pages; footnotes as `[^n]`; list markers such as `a)` and `(3)` kept; optional `<!-- page N -->` markers; pictures; OCR for scanned pages |
+| **PDF** | ✓ by font size | ✓ | ✓ ruled grids and column layout | | | ✓ | Drops running headers, footers and page numbers; joins hyphenated words and paragraphs split across pages; footnotes and endnotes as `[^n]`; list markers such as `a)` and `(3)` kept; optional `<!-- page N -->` markers; pictures; OCR for scanned pages |
 | **Word (.docx)** | ✓ | ✓ numbered and bulleted | ✓ | ✓ | ✓ | | Quotes, content controls, localized heading styles, pictures with alt text |
 | **Excel (.xlsx)** | ✓ one per sheet | | ✓ | | | ✓ per sheet | Dates, numbers without float noise, hidden sheets skipped |
 | **PowerPoint (.pptx)** | ✓ slide titles | ✓ with levels | ✓ | ✓ | ✓ | ✓ per slide | Speaker notes, hidden slides skipped, pictures with alt text |
@@ -278,8 +278,8 @@ PDFs store positioned glyphs, not paragraphs. Distill rebuilds the structure in 
 2. **Running text** that repeats in the top or bottom margin across pages is removed, along with bare page numbers.
 3. **Tables** come from two signals. Ruled tables are rebuilt from the drawn grid lines, so multi-line cells stay in one cell. Tables without lines are found where several consecutive lines split into aligned columns with empty gaps between them, and wrapped cell text is joined back into its row, including a long description that wraps alone under the other columns. A table that runs on to the next page is joined into one, without its repeated header.
 4. **Reading order** for the remaining text, including multi-column pages, comes from layout analysis.
-5. **Headings** are inferred from the document's own typography: the most common font size is body text, and larger sizes become heading levels. Centred bold titles and bold run-in labels such as "Article 12 -" in legal texts become headings too.
-6. **Footnotes**: small raised numbers become `[^n]` references, and the smaller text at the foot of the page becomes the footnote definitions.
+5. **Headings** are inferred from the document's own typography: the most common font size is body text, and larger sizes become heading levels. Centred bold titles and bold run-in labels such as "Article 12 -" in legal texts become headings too, and divisions set alike ("PART II", "CHAPTER IV", "İKİNCİ KISIM") are nested in the order they first appear.
+6. **Footnotes**: small raised numbers become `[^n]` references, and the text at the foot of the page becomes the footnote definitions. Notes listed at the end of the document, such as "(12)" in a consolidated regulation, are linked the same way.
 
 ## Honest limits
 

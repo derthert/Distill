@@ -18,6 +18,9 @@ public sealed record ListItem(string Text, int Depth = 0, bool Ordered = false, 
 public sealed record Table(IReadOnlyList<IReadOnlyList<string>> Rows) : Block
 {
     public int ColumnCount => Rows.Count == 0 ? 0 : Rows.Max(r => r.Count);
+
+    /// <summary>The page each row is on, when the table runs over several pages; null when it is not known.</summary>
+    public IReadOnlyList<int>? RowPages { get; init; }
 }
 
 public sealed record CodeBlock(string Text, string? Language = null) : Block;
