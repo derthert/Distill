@@ -24,15 +24,29 @@ internal static partial class Footnotes
         var lines = Line.Group(others);
 
         var leading = new Dictionary<Line, string>();
+        var leadingMarks = new Dictionary<Line, Word>();
         var references = new List<(Word Host, Word Mark)>();
         var orphans = new List<Word>();
         foreach (var mark in marks)
         {
             var host = Host(mark, lines);
-            if (host == null) { orphans.Add(mark); continue; }
+            if (host == null)
+            {
+                // A mark left between lines at the margin wrapped off the end of the line above
+                var above = lines.Where(l => l.Bottom > mark.BoundingBox.Bottom && l.Bottom - mark.BoundingBox.Bottom < l.Size * 1.5)
+                    .MinBy(l => l.Bottom - mark.BoundingBox.Bottom);
+                if (above != null && !char.IsDigit(mark.Text[0])) references.Add((above.Words.MaxBy(w => w.BoundingBox.Right)!, mark));
+                else orphans.Add(mark);
+                continue;
+            }
 
             var before = host.Words.Where(w => w.BoundingBox.Right <= mark.BoundingBox.Left + 1).MaxBy(w => w.BoundingBox.Right);
-            if (before == null) leading.TryAdd(host, mark.Text);
+            if (before == null)
+            {
+                var digits = mark.Text.Trim('(', ')');
+                if (digits.Length <= 4 && (mark.Text.Length <= 3 || mark.Text[0] == '(') && leading.TryAdd(host, digits)) leadingMarks[host] = mark;
+                else orphans.Add(mark);
+            }
             else references.Add((before, mark));
         }
 
@@ -40,7 +54,7 @@ internal static partial class Footnotes
         var bodyLines = lines.Where(l => l.Size >= body * 0.95).ToList();
         double floor = bodyLines.Count > 0 ? bodyLines.Min(l => l.Bottom) : double.MaxValue;
         var zone = lines.Where(l => l.Top <= floor && l.Size < body * 0.95).OrderByDescending(l => l.Top).ToList();
-        if (!zone.Any(leading.ContainsKey)) zone.Clear();
+        if (!zone.Any(leading.ContainsKey)) zone = SameSizeZone(lines, leading);
 
         var notes = new List<Note>();
         var labels = new Dictionary<string, string>();
@@ -68,14 +82,50 @@ internal static partial class Footnotes
         }
         if (zone.Count > 0) Close();
 
-        // Leading marks outside the foot zone are ordinary text
+        // Leading marks outside the foot zone are ordinary text, except "(12)" opening a line: an endnote, kept with its
+        // text and resolved once the whole document is read
         var zoneSet = zone.ToHashSet();
-        orphans.AddRange(marks.Where(m => Host(m, lines) is { } h && !zoneSet.Contains(h) && leading.ContainsKey(h) && !references.Any(r => r.Mark == m)));
+        var merged = references.GroupBy(r => r.Host).ToDictionary(g => g.Key, g => WithReferences(g.Key, g.Select(r => r.Mark), labels));
+        double margin = lines.Min(l => l.Left);
+        foreach (var (line, mark) in leadingMarks)
+        {
+            if (zoneSet.Contains(line)) continue;
+            var first = line.Words.MinBy(w => w.BoundingBox.Left)!;
+            var host = merged.GetValueOrDefault(first, first);
+            var like = host.Letters[0];
+
+            // Indented, it opens an endnote; at the margin it is a reference that wrapped to the start of the line
+            bool opens = mark.BoundingBox.Left > margin + line.Size;
+            var placeholder = (opens ? EndnoteStart : EndnoteRef) + mark.Text + EndnoteEnd;
+            var lead = opens ? new[] { Copy(like, placeholder), Copy(like, " ") } : new[] { Copy(like, placeholder) };
+            merged[first] = new Word(lead.Concat(host.Letters).ToList());
+        }
 
         var zoneWords = zone.SelectMany(l => l.Words).ToHashSet();
-        var merged = references.GroupBy(r => r.Host).ToDictionary(g => g.Key, g => WithReferences(g.Key, g.Select(r => r.Mark), labels));
         var result = others.Where(w => !zoneWords.Contains(w)).Select(w => merged.GetValueOrDefault(w, w)).Concat(orphans).ToList();
         return new Result(result, notes, continued);
+    }
+
+    /// <summary>
+    /// Some documents set their footnotes in the body size. Then the zone starts at a numbered line in the lower part of
+    /// the page that sits clearly apart from the text above it.
+    /// </summary>
+    private static List<Line> SameSizeZone(List<Line> lines, Dictionary<Line, string> leading)
+    {
+        if (lines.Count < 3) return new();
+        var ordered = lines.OrderByDescending(l => l.Top).ToList();
+        double top = ordered[0].Top, bottom = ordered[^1].Bottom;
+        var gaps = ordered.Zip(ordered.Skip(1), (a, b) => a.Bottom - b.Top).Where(g => g > 0).OrderBy(g => g).ToList();
+        double usual = gaps.Count > 0 ? gaps[gaps.Count / 2] : 0;
+
+        for (int i = 1; i < ordered.Count; i++)
+        {
+            var line = ordered[i];
+            if (!leading.ContainsKey(line) || line.Top > bottom + (top - bottom) * 0.4) continue;
+            double gap = ordered[i - 1].Bottom - line.Top;
+            if (gap > Math.Max(usual * 1.8, line.Size * 0.8)) return ordered.Skip(i).ToList();
+        }
+        return new();
     }
 
     /// <summary>The line a raised mark belongs to: it sits in that line's upper half and its text is larger.</summary>
@@ -98,9 +148,14 @@ internal static partial class Footnotes
         foreach (var mark in marks.OrderBy(m => m.BoundingBox.Left))
         {
             string value;
-            if (labels.TryGetValue(mark.Text, out var label)) value = $"[^{label}]";
-            else if (mark.Text.All(char.IsDigit) && mark.Text.All(d => labels.ContainsKey(d.ToString())))
-                value = string.Concat(mark.Text.Select(d => $"[^{labels[d.ToString()]}]"));
+            var digits = mark.Text.Trim('(', ')');
+            if (mark.Text[0] == '(')
+                value = string.Concat(Regex.Matches(mark.Text, @"\((\d+)\)").Select(m =>
+                    labels.TryGetValue(m.Groups[1].Value, out var own) ? $"[^{own}]" : EndnoteRef + m.Value + EndnoteEnd));
+            else if (labels.TryGetValue(mark.Text, out var label)) value = $"[^{label}]";
+            else if (Split(mark.Text, labels) is { } parts) value = string.Concat(parts.Select(n => $"[^{labels[n]}]"));
+            // "(Mülga: ...)14": a number right after a closing bracket is a note reference, maybe to an endnote
+            else if (mark.Text.All(char.IsDigit) && mark.Text.Length <= 3 && host.Text.EndsWith(')')) value = EndnoteRef + mark.Text + EndnoteEnd;
             else value = mark.Text;
 
             var first = mark.Letters[0];
@@ -110,6 +165,13 @@ internal static partial class Footnotes
         }
         return new Word(letters);
     }
+
+    /// <summary>Placeholders for endnotes, which only resolve once every page is read: start of a note, a reference, end.</summary>
+    public const char EndnoteStart = '\uE000', EndnoteRef = '\uE001', EndnoteEnd = '\uE002';
+
+    private static Letter Copy(Letter like, string value) =>
+        new(value, like.BoundingBox, like.GlyphRectangleLoose, like.StartBaseLine, like.StartBaseLine, 0, like.FontSize,
+            like.FontDetails, like.RenderingMode, like.StrokeColor, like.FillColor, like.PointSize, like.TextSequence);
 
     /// <summary>A raised ordinal suffix ("77" + "th") belongs to the number before it, not on a line of its own.</summary>
     private static List<Word> JoinOrdinals(List<Word> words, double body)
@@ -138,6 +200,29 @@ internal static partial class Footnotes
     [GeneratedRegex(@"^(st|nd|rd|th)$")]
     private static partial Regex Ordinal();
 
+    /// <summary>
+    /// Adjacent marks print as one number: "4243" is notes 42 and 43, "12" notes 1 and 2. The split must use notes that
+    /// exist and that rise one by one; otherwise null.
+    /// </summary>
+    private static List<string>? Split(string digits, Dictionary<string, string> labels)
+    {
+        if (!digits.All(char.IsDigit)) return null;
+        List<string>? Walk(int at, int? previous)
+        {
+            if (at == digits.Length) return new List<string>();
+            for (int len = 1; len <= 3 && at + len <= digits.Length; len++)
+            {
+                var part = digits.Substring(at, len);
+                if (part[0] == '0' || !labels.ContainsKey(part)) continue;
+                int n = int.Parse(part);
+                if (previous != null && n != previous + 1) continue;
+                if (Walk(at + len, n) is { } rest) { rest.Insert(0, part); return rest; }
+            }
+            return null;
+        }
+        return Walk(0, null);
+    }
+
     /// <summary>A raised number printed tight against its word ("153" + "86") is read as one word; split it off.</summary>
     private static IEnumerable<Word> SplitRaised(Word word)
     {
@@ -158,6 +243,6 @@ internal static partial class Footnotes
 
     private static double Size(Word word) => word.Letters.Max(l => l.PointSize);
 
-    [GeneratedRegex(@"^(\d{1,3}|\*{1,3})$")]
+    [GeneratedRegex(@"^(\d{1,9}|\*{1,3}|(\(\d{1,4}\)){1,12})$")]
     private static partial Regex NoteNumber();
 }

@@ -23,7 +23,7 @@ internal static partial class PdfReader
 
         var items = pages.SelectMany(Layout).ToList();
         var style = Typography.From(items.OfType<TextGroup>());
-        return new DistilledDocument(SourceFormat.Pdf, Emit(items, style), pdf.NumberOfPages, images.Images);
+        return new DistilledDocument(SourceFormat.Pdf, ResolveEndnotes(Emit(items, style), labels), pdf.NumberOfPages, images.Images);
     }
 
     private static PageText ReadPage(Page page, DistillOptions options, ImageStore images, HashSet<string> labels)
@@ -100,7 +100,7 @@ internal static partial class PdfReader
         return Line.From(line.Words.Skip(2).Prepend(merged));
     }
 
-    [GeneratedRegex(@"^([•◦▪▫●○■□‣⁃·]|\d{1,3}[.)]|\p{Ll}[.)])$")]
+    [GeneratedRegex(@"^([•◦▪▫●○■□‣⁃·]|\(?\d{1,3}[.)]|\(?\p{Ll}[.)]|\([ivx]{2,4}\))$")]
     private static partial Regex ListMarker();
 
     /// <summary>Drops lines in the top and bottom margins that repeat across pages, and bare page numbers.</summary>
@@ -216,6 +216,89 @@ internal static partial class PdfReader
         next.Rows.Count > 0 && above.ColumnCount == next.ColumnCount && next.Page >= above.Page;
 
     private static bool SameRow(IReadOnlyList<string> a, IReadOnlyList<string> b) => a.SequenceEqual(b);
+
+    /// <summary>
+    /// Endnotes: "(12)" opening a line starts note 12 and a small raised "(12)" in the text refers to it. A reference
+    /// whose note was found becomes [^12]; anything else is written back as "(12)".
+    /// </summary>
+    private static List<Block> ResolveEndnotes(List<Block> blocks, HashSet<string> used)
+    {
+        const char start = Footnotes.EndnoteStart, reference = Footnotes.EndnoteRef, end = Footnotes.EndnoteEnd;
+        if (!blocks.Any(b => BlockText(b) is { } s && s.IndexOfAny(new[] { start, reference }) >= 0)) return blocks;
+
+        // Notes that follow each other can share a paragraph; each starts at its own placeholder
+        var split = new List<Block>();
+        foreach (var block in blocks)
+        {
+            if (block is Paragraph p && p.Text.Contains(start))
+            {
+                var parts = p.Text.Split(start, StringSplitOptions.RemoveEmptyEntries);
+                for (int i = 0; i < parts.Length; i++)
+                {
+                    var text = (i > 0 || p.Text[0] == start) ? start + parts[i] : parts[i];
+                    if (text.Trim().Length > 0) split.Add(new Paragraph(text.Trim()) { Page = p.Page });
+                }
+            }
+            else split.Add(block);
+        }
+
+        // A note counts when the text refers to it or when it belongs to a numbered run of at least three
+        var candidates = split.Select(b => BlockText(b) is { } s && s.Length > 0 && s[0] == start && EndnoteMark().Match(s) is { Success: true, Index: 0 } m
+            ? int.Parse(m.Groups["n"].Value) : (int?)null).ToList();
+        var referenced = split.SelectMany(b => EndnoteMark().Matches(BlockText(b) ?? "")).Where(m => m.Groups["k"].Value[0] == reference)
+            .Select(m => int.Parse(m.Groups["n"].Value)).ToHashSet();
+        var numbers = candidates.OfType<int>().ToHashSet();
+        var labels = new Dictionary<string, string>();
+        foreach (var n in numbers.Where(n => referenced.Contains(n) || (numbers.Contains(n - 1) && numbers.Contains(n + 1))
+            || (numbers.Contains(n + 1) && numbers.Contains(n + 2)) || (numbers.Contains(n - 1) && numbers.Contains(n - 2))))
+            labels[n.ToString()] = used.Contains(n.ToString()) ? "e" + n : n.ToString();
+
+        string Fix(string s) => EndnoteMark().Replace(s, m =>
+            labels.TryGetValue(m.Groups["n"].Value, out var label) ? $"[^{label}]" : m.Groups["raw"].Value);
+
+        var result = new List<Block>();
+        foreach (var block in split)
+        {
+            if (BlockText(block) is { } s && block is Paragraph or ListItem && EndnoteMark().Match(s) is { Success: true, Index: 0 } m
+                && m.Groups["k"].Value[0] == start && labels.TryGetValue(m.Groups["n"].Value, out var label) && !result.OfType<Footnote>().Any(f => f.Label == label))
+            {
+                result.Add(new Footnote(label, Fix(s[m.Length..].Trim())) { Page = block.Page });
+                continue;
+            }
+
+            // A note's own later lines and clauses run on until the next note or heading
+            if (result.Count > 0 && result[^1] is Footnote note && labels.ContainsValue(note.Label) && block.Page - note.Page <= 1
+                && block is Paragraph or ListItem && BlockText(block) is { } more && !more.StartsWith(start))
+            {
+                var piece = block is ListItem item && item.Marker != null ? item.Marker + " " + Fix(more) : Fix(more);
+                result[^1] = note with { Text = char.IsLower(piece[0]) ? JoinText(note.Text, piece) : note.Text + " " + piece };
+                continue;
+            }
+            result.Add(block switch
+            {
+                Paragraph p => p with { Text = Fix(p.Text) },
+                ListItem li => li with { Text = Fix(li.Text) },
+                Heading h => h with { Text = Fix(h.Text) },
+                Footnote f => f with { Text = Fix(f.Text) },
+                Table t => t with { Rows = t.Rows.Select(r => (IReadOnlyList<string>)r.Select(Fix).ToList()).ToList() },
+                _ => block,
+            });
+        }
+        return result;
+    }
+
+    private static string? BlockText(Block block) => block switch
+    {
+        Paragraph p => p.Text,
+        ListItem li => li.Text,
+        Heading h => h.Text,
+        Footnote f => f.Text,
+        Table t => string.Concat(t.Rows.SelectMany(r => r)),
+        _ => null,
+    };
+
+    [GeneratedRegex(@"(?<k>[\uE000\uE001])(?<raw>\(?(?<n>\d+)\)?)\uE002")]
+    private static partial Regex EndnoteMark();
 
     /// <summary>A list whose items are all indented one step has no outer level to sit under.</summary>
     private static List<Block> FlattenListDepth(List<Block> blocks)

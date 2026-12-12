@@ -236,7 +236,7 @@ internal sealed partial class TextGroup
     private const string BulletGlyphs = "•◦▪▫●○■□‣⁃·";
 
     // Bullet glyphs may touch the text, and so may step numbers before a capital ("2.Open")
-    [GeneratedRegex(@"^\s*([•◦▪▫●○■□‣⁃·]\s*|([*\-–]|\(?\d{1,3}[.)]|\(?\p{Ll}[)])\s+|(\d{1,3}|\p{Ll})[.)](?=\p{Lu}))")]
+    [GeneratedRegex(@"^\s*([•◦▪▫●○■□‣⁃·]\s*|([*\-–]|\(?\d{1,3}[.)]|\(?\p{Ll}[)]|\([ivx]{2,4}\))\s+|(\d{1,3}|\p{Ll})[.)](?=\p{Lu}))")]
     private static partial Regex Marker();
 }
 
