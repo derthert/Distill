@@ -15,12 +15,13 @@ const string Usage = """
       --keep-headers       Keep running headers and footers in PDFs
       --no-notes           Leave out slide notes
       --images             Save pictures next to the Markdown (needs -o)
+      --page-markers       Mark page starts with <!-- page N --> comments
       -h, --help           Show this help
     """;
 
 string? input = null, output = null;
 int? chunkSize = null;
-bool keepHeaders = false, noNotes = false, images = false;
+bool keepHeaders = false, noNotes = false, images = false, pageMarkers = false;
 
 for (int i = 0; i < args.Length; i++)
 {
@@ -44,6 +45,9 @@ for (int i = 0; i < args.Length; i++)
             break;
         case "--images":
             images = true;
+            break;
+        case "--page-markers":
+            pageMarkers = true;
             break;
         default:
             if (input != null) { Console.Error.WriteLine(Usage); return 2; }
@@ -107,16 +111,16 @@ catch (Exception e) when (e is DistillException or IOException or UnauthorizedAc
 
 string Render(DistilledDocument doc, string? target)
 {
-    var markdown = target == null ? doc.Markdown : SaveImages(doc, target);
+    var markdown = target == null ? doc.ToMarkdown(pageMarkers) : SaveImages(doc, target, pageMarkers);
     if (chunkSize == null) return markdown;
     var json = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
     return string.Concat(doc.Chunk(chunkSize.Value).Select(c => JsonSerializer.Serialize(c, json) + "\n"));
 }
 
 // Pictures go to "<name>_files/" beside the output, and the Markdown links are pointed there
-static string SaveImages(DistilledDocument doc, string target)
+static string SaveImages(DistilledDocument doc, string target, bool pageMarkers)
 {
-    var markdown = doc.Markdown;
+    var markdown = doc.ToMarkdown(pageMarkers);
     if (doc.Images.Count == 0) return markdown;
 
     var folderName = Path.GetFileNameWithoutExtension(target) + "_files";

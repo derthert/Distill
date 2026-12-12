@@ -208,6 +208,7 @@ distill report.pdf -o report.md             # write to a file
 distill ./contracts -o ./markdown           # convert a whole folder, keeping its layout
 distill handbook.docx --chunks 400          # JSON Lines, one chunk per line
 distill manual.pdf -o manual.md --images    # pictures saved to manual_files/
+distill law.pdf --page-markers              # <!-- page N --> before each page, for citations
 ```
 
 ## MCP server for Claude, Copilot and Cursor
@@ -257,7 +258,7 @@ claude mcp add distill -- distill-mcp --root ~/Documents
 
 | | Headings | Lists | Tables | Links | Bold / italic | Pages | Also |
 | --- | :-: | :-: | :-: | :-: | :-: | :-: | --- |
-| **PDF** | ✓ by font size | ✓ | ✓ ruled grids and column layout | | | ✓ | Drops running headers, footers and page numbers; joins hyphenated words and paragraphs split across pages; pictures; OCR for scanned pages |
+| **PDF** | ✓ by font size | ✓ | ✓ ruled grids and column layout | | | ✓ | Drops running headers, footers and page numbers; joins hyphenated words and paragraphs split across pages; footnotes as `[^n]`; list markers such as `a)` and `(3)` kept; optional `<!-- page N -->` markers; pictures; OCR for scanned pages |
 | **Word (.docx)** | ✓ | ✓ numbered and bulleted | ✓ | ✓ | ✓ | | Quotes, content controls, localized heading styles, pictures with alt text |
 | **Excel (.xlsx)** | ✓ one per sheet | | ✓ | | | ✓ per sheet | Dates, numbers without float noise, hidden sheets skipped |
 | **PowerPoint (.pptx)** | ✓ slide titles | ✓ with levels | ✓ | ✓ | ✓ | ✓ per slide | Speaker notes, hidden slides skipped, pictures with alt text |
@@ -275,9 +276,10 @@ PDFs store positioned glyphs, not paragraphs. Distill rebuilds the structure in 
 
 1. **Words and lines** are read with [PdfPig](https://github.com/UglyToad/PdfPig) and grouped by baseline.
 2. **Running text** that repeats in the top or bottom margin across pages is removed, along with bare page numbers.
-3. **Tables** come from two signals. Ruled tables are rebuilt from the drawn grid lines, so multi-line cells stay in one cell. Tables without lines are found where several consecutive lines split into aligned columns with empty gaps between them, and wrapped cell text is joined back into its row.
+3. **Tables** come from two signals. Ruled tables are rebuilt from the drawn grid lines, so multi-line cells stay in one cell. Tables without lines are found where several consecutive lines split into aligned columns with empty gaps between them, and wrapped cell text is joined back into its row, including a long description that wraps alone under the other columns. A table that runs on to the next page is joined into one, without its repeated header.
 4. **Reading order** for the remaining text, including multi-column pages, comes from layout analysis.
-5. **Headings** are inferred from the document's own typography: the most common font size is body text, and larger sizes become heading levels.
+5. **Headings** are inferred from the document's own typography: the most common font size is body text, and larger sizes become heading levels. Centred bold titles and bold run-in labels such as "Article 12 -" in legal texts become headings too.
+6. **Footnotes**: small raised numbers become `[^n]` references, and the smaller text at the foot of the page becomes the footnote definitions.
 
 ## Honest limits
 

@@ -25,10 +25,11 @@ public static class DocumentTools
     [Description("Read a local document (PDF, DOCX, XLSX, PPTX, EPUB, ODT, RTF, HTML, CSV, Markdown or text) and return it as clean Markdown with headings, lists and tables. Long documents are cut at maxCharacters; use document_outline and read_section to read them piece by piece.")]
     public static string ReadDocument(
         [Description("Absolute path of the file to read.")] string path,
-        [Description("Maximum characters to return. Default 60000.")] int maxCharacters = DefaultLimit)
+        [Description("Maximum characters to return. Default 60000.")] int maxCharacters = DefaultLimit,
+        [Description("Mark where each page starts with <!-- page N --> comments, for citing page numbers. Default false.")] bool pageMarkers = false)
     {
         var doc = Library.Open(path);
-        var markdown = doc.Markdown;
+        var markdown = doc.ToMarkdown(pageMarkers);
         var header = Header(doc);
         if (maxCharacters <= 0 || markdown.Length <= maxCharacters) return header + markdown;
 
